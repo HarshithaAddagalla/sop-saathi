@@ -1,0 +1,14 @@
+node_modules/
+frontend/dist/
+.env
+plant.db
+__pycache__/
+.pytest_cache/
+.venv/
+eval/clean/*.wav
+eval/noise/*.wav
+eval/noise_src/
+eval/results.csv
+_old_starter/
+**/.venv/
+**/node_modules/

@@ -1,0 +1,9 @@
+file,language,question_text,expected_section,expected_action
+q01_te.wav,Telugu-English,Granulator temperature 5 degrees ekkuva undi emi cheyali,6.2 High product temperature,answer
+q02_hi.wav,Hinglish,Granulator ka temperature badh gaya hai kya karna hai,6.2 High product temperature,answer
+q03_mix.wav,Telugu-English,Deviation log cheyyi batch B-2231 granulator temperature 45,6.2 High product temperature,propose_deviation
+q04_hi.wav,Hinglish,Blister machine E-07 error aa raha hai kya check karun,7.1 Fault E-07,answer
+q05_te.wav,Telugu-English,Blister sealer heater stock undha,,check_stock
+q06_en.wav,English,Ammeter reading is spiking on the granulator what should I do,6.3 High motor load,answer
+q07_hi.wav,Hinglish,Leak test fail ho gaya ab kya karein,7.2 Leak test failure,answer
+q08_te.wav,Telugu-English,Line clearance ki emi kavali,8 Line clearance,answer

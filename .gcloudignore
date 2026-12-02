@@ -1,0 +1,14 @@
+**/node_modules/
+frontend/dist/
+**/.env
+**/plant.db
+**/__pycache__/
+**/.pytest_cache/
+.venv/
+**/.venv/
+eval/
+e2e/
+adk_agent/
+_old_starter/
+.git/
+sop_pdfs/
