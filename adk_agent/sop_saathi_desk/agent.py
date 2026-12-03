@@ -11,7 +11,7 @@ from google.adk.agents import Agent
 
 API = os.environ.get("SAATHI_API_URL", "http://localhost:8080").rstrip("/")
 KEY = os.environ.get("DESK_API_KEY", "")
-MODEL = os.environ.get("DESK_MODEL", "gemini-2.5-flash")
+MODEL = os.environ.get("DESK_MODEL", "gemini-3.8-flash")
 
 
 def _get(path: str, **params) -> dict:

@@ -125,6 +125,7 @@ export function useVoice() {
       else if (m.type === "turn_complete") { s.curUser = null; s.curAgent = null; s.replyStarted = false; }
       else if (m.type === "tool") onTool(m);
       else if (m.type === "timing") setTiming(m);
+      else if (m.type === "note") push({ kind: "note", text: m.text });
       else if (m.type === "error") push({ kind: "note", text: "Error: " + m.text, refused: true });
     };
     ws.onerror = () => push({ kind: "note", text: "Could not reach the backend. Is uvicorn running on port 8080?", refused: true });

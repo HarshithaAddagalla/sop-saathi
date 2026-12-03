@@ -104,10 +104,12 @@ def live_config(safe=False):
     if config.EXPLICIT_VAD and not safe:
         extra["explicit_vad_signal"] = True
     decls = [dict(d) for d in FUNCTION_DECLARATIONS]
-    if config.ASYNC_SEARCH and not safe:
+    if not safe:
         for d in decls:
-            if d["name"] in ASYNC_TOOLS:
+            if config.ASYNC_SEARCH and d["name"] in ASYNC_TOOLS:
                 d["behavior"] = "NON_BLOCKING"  # keep talking ("checking...") while the lookup runs
+            else:
+                d["behavior"] = "BLOCKING"      # writes and alerts run strictly in order (read-back, then confirm)
     return types.LiveConnectConfig(
         realtime_input_config=vad,
         **extra,
@@ -244,6 +246,10 @@ async def ws_endpoint(ws: WebSocket):
                                 telemetry.log(sid, "turn_complete")
                                 reset_turn()
                                 await send_json({"type": "turn_complete"})
+                        if getattr(resp, "tool_call_cancellation", None):
+                            ids = resp.tool_call_cancellation.ids
+                            log.info("[%s] tool calls cancelled by model (operator interrupted): %s", sid, ids)
+                            await send_json({"type": "note", "text": "Lookup cancelled because the operator interrupted."})
                         if resp.tool_call:
                             responses = []
                             for fc in resp.tool_call.function_calls:

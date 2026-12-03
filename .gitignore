@@ -12,3 +12,5 @@ eval/results.csv
 _old_starter/
 **/.venv/
 **/node_modules/
+
+.adk/

@@ -16,7 +16,7 @@ def env(name, default=""):
 
 PROJECT = env("GOOGLE_CLOUD_PROJECT")
 LOCATION = env("GOOGLE_CLOUD_LOCATION", "us-central1")
-LIVE_MODEL = env("LIVE_MODEL", "gemini-live-2.5-flash-native-audio")
+LIVE_MODEL = env("LIVE_MODEL", "gemini-3.8-live")  # gemini-live-2.5-flash-native-audio retires 13 Dec 2026
 VOICE_NAME = env("VOICE_NAME")  # optional, e.g. "Kore"; blank = default voice
 SILENCE_MS = int(env("SILENCE_MS", "400"))       # how long a pause ends the operator's turn (lower = faster, may cut off)
 THINKING_BUDGET = env("THINKING_BUDGET", "")     # "0" turns model thinking off for speed, if the model supports it
