@@ -1,5 +1,6 @@
 # Phase 5: deploy SOP Saathi (React app + backend) to Cloud Run. Run from the project folder:
 #   .\scripts\deploy.ps1 -Project your-project-id
+#   .\scripts\deploy.ps1 -Project your-project-id -Region europe-west4   (closer to India; Gemini runs there too)
 # Reads settings from backend/.env; secrets come from Secret Manager (setup_gcp.ps1 stores them).
 param(
   [Parameter(Mandatory = $true)][string]$Project,
@@ -11,6 +12,12 @@ $envFile = Join-Path $PSScriptRoot "..\backend\.env"
 $pairs = @()
 Get-Content $envFile | Where-Object { $_ -match "^\s*([A-Z_]+)\s*=\s*(.+)$" } | ForEach-Object {
   if ($secretKeys -notcontains $matches[1]) { $pairs += "$($matches[1])=$($matches[2].Trim())" }
+}
+# Gemini Live native audio is offered in these regions; run Gemini next to the service when possible
+$liveRegions = @("us-central1","us-east1","us-east4","us-east5","us-south1","us-west1","us-west4",
+                 "europe-central2","europe-north1","europe-southwest1","europe-west1","europe-west4","europe-west8")
+if ($liveRegions -contains $Region) {
+  $pairs = @($pairs | Where-Object { $_ -notmatch "^GOOGLE_CLOUD_LOCATION=" }) + "GOOGLE_CLOUD_LOCATION=$Region"
 }
 $envVars = ($pairs -join "@")
 $secrets = @()

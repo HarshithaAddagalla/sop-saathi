@@ -17,6 +17,7 @@ function ToolLine({ it }) {
   else if (it.name.startsWith("propose_")) detail = r.readback;
   else if (it.name === "capture_tip") detail = r.note_id;
   else if (it.name === "notify_supervisor") detail = `to ${r.sent_to}`;
+  if (it.ms != null) detail += ` (${(it.ms / 1000).toFixed(2)} s)`;
   if (r.ok === false && it.name !== "confirm_action") detail = r.error;
   return (
     <div className={"msg tool" + (it.refused ? " refused" : "")}>
@@ -66,7 +67,8 @@ export default function Operator() {
             <span>{v.live ? "Stop" : v.status === "connecting" ? "Connecting…" : "Start talking"}</span>
           </button>
           <div className="meter" aria-hidden="true"><div style={{ width: Math.min(100, v.level * 600) + "%" }} /></div>
-          <div className="lat"><span>Response time</span><strong>{fmt(last)}</strong><small>avg {fmt(avg)} · {v.latencies.length} turns</small></div>
+          <div className="lat"><span>Response time</span><strong>{fmt(last)}</strong><small>avg {fmt(avg)} · {v.latencies.length} turns</small>
+            {v.timing && <small>server {fmt(v.timing.speech_end_to_first_audio_ms)}{v.timing.tool_ms ? ` · tools ${fmt(v.timing.tool_ms)} before reply` : ""}</small>}</div>
         </div>
         <form className="typed" onSubmit={(e) => { e.preventDefault(); v.sendText(text); setText(""); }}>
           <label htmlFor="typed">Type instead</label>

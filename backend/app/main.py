@@ -10,6 +10,7 @@ WebSocket protocol
 """
 import array
 import asyncio
+import contextlib
 import json
 import logging
 import time
@@ -82,7 +83,11 @@ def api_stock(part: str, x_api_key: str = Header(default="")):
 
 
 # ------------------------------------------------------------------ voice
-def live_config():
+ASYNC_TOOLS = {"search_knowledge", "check_stock"}  # read-only lookups; writes always stay blocking
+
+
+def live_config(safe=False):
+    """safe=True drops the speed experiments, used if Gemini rejects one of them."""
     speech = None
     if config.VOICE_NAME:
         speech = types.SpeechConfig(voice_config=types.VoiceConfig(
@@ -94,14 +99,21 @@ def live_config():
         silence_duration_ms=config.SILENCE_MS,
     ))
     extra = {}
-    if config.THINKING_BUDGET != "":
+    if config.THINKING_BUDGET != "" and not safe:
         extra["thinking_config"] = types.ThinkingConfig(thinking_budget=int(config.THINKING_BUDGET))
+    if config.EXPLICIT_VAD and not safe:
+        extra["explicit_vad_signal"] = True
+    decls = [dict(d) for d in FUNCTION_DECLARATIONS]
+    if config.ASYNC_SEARCH and not safe:
+        for d in decls:
+            if d["name"] in ASYNC_TOOLS:
+                d["behavior"] = "NON_BLOCKING"  # keep talking ("checking...") while the lookup runs
     return types.LiveConnectConfig(
         realtime_input_config=vad,
         **extra,
         response_modalities=["AUDIO"],
         system_instruction=SYSTEM_INSTRUCTION,
-        tools=[{"function_declarations": FUNCTION_DECLARATIONS}],
+        tools=[{"function_declarations": decls}],
         input_audio_transcription={},
         output_audio_transcription={},
         speech_config=speech,
@@ -118,11 +130,60 @@ async def ws_endpoint(ws: WebSocket):
         await ws.send_text(json.dumps(obj, default=str, ensure_ascii=False))
 
     try:
-        async with client.aio.live.connect(model=config.LIVE_MODEL, config=live_config()) as session:
-            log.info("[%s] live session open (%s)", sid, config.LIVE_MODEL)
-            await send_json({"type": "ready", "session_id": sid, "model": config.LIVE_MODEL})
+      async with contextlib.AsyncExitStack() as stack:
+        safe = False
+        try:
+            session = await stack.enter_async_context(client.aio.live.connect(model=config.LIVE_MODEL, config=live_config()))
+        except Exception as e:  # a speed setting not supported by this model: reconnect without them
+            log.warning("[%s] live connect failed with speed settings (%s); retrying without them", sid, str(e)[:200])
+            safe = True
+            session = await stack.enter_async_context(client.aio.live.connect(model=config.LIVE_MODEL, config=live_config(safe=True)))
+        async_search = config.ASYNC_SEARCH and not safe
+        if True:
+            log.info("[%s] live session open (%s)%s", sid, config.LIVE_MODEL, " [safe config]" if safe else "")
+            await send_json({"type": "ready", "session_id": sid, "model": config.LIVE_MODEL,
+                             "speed_settings": not safe, "async_tools": async_search})
 
             stats = {"bytes": 0, "peak": 0, "t": time.time(), "replies": 0}
+            turn = {"speech_end": None, "last_in": None, "first_audio": None, "tool_ms": 0, "tools": [], "basis": None}
+
+            def reset_turn():
+                turn.update(speech_end=None, first_audio=None, tool_ms=0, tools=[], basis=None)
+
+            async def report_timing():
+                end = turn["speech_end"] or turn["last_in"]
+                if not end:
+                    return
+                ms = round((turn["first_audio"] - end) * 1000)
+                basis = "vad" if turn["speech_end"] else "transcript"
+                info = {"type": "timing", "speech_end_to_first_audio_ms": ms, "basis": basis,
+                        "tool_ms": round(turn["tool_ms"]), "tools": turn["tools"]}
+                log.info("[%s] timing: speech end -> first audio %d ms (%s), tools %d ms %s",
+                         sid, ms, basis, info["tool_ms"], turn["tools"])
+                telemetry.log(sid, "timing", latency_ms=ms, detail=json.dumps(info))
+                await send_json(info)
+
+            async def run_tool(fc, scheduling=None):
+                t0 = time.perf_counter()
+                result = await asyncio.to_thread(agent.dispatch, fc.name, fc.args)
+                dt = (time.perf_counter() - t0) * 1000
+                if turn["first_audio"] is None:
+                    turn["tool_ms"] += dt
+                    turn["tools"].append(f"{fc.name}:{round(dt)}ms")
+                ok = result.get("ok") if isinstance(result, dict) else None
+                telemetry.log(sid, "tool", latency_ms=round(dt), tool=fc.name, ok=ok,
+                              detail=json.dumps(fc.args, ensure_ascii=False))
+                log.info("[%s] tool %s (%d ms) %s -> %s", sid, fc.name, dt, fc.args, str(result)[:300])
+                await send_json({"type": "tool", "name": fc.name, "args": fc.args, "result": result, "ms": round(dt)})
+                kw = {"scheduling": scheduling} if scheduling else {}
+                return types.FunctionResponse(id=fc.id, name=fc.name, response=result, **kw)
+
+            async def run_async_tool(fc):
+                try:
+                    fr = await run_tool(fc, scheduling="WHEN_IDLE")
+                    await session.send_tool_response(function_responses=[fr])
+                except Exception:
+                    log.exception("[%s] async tool failed", sid)
 
             async def upstream():
                 while True:
@@ -154,35 +215,46 @@ async def ws_endpoint(ws: WebSocket):
                 while True:
                     async for resp in session.receive():
                         stats["replies"] += 1
+                        va = getattr(resp, "voice_activity", None)
+                        if va and "END" in str(va.voice_activity_type):
+                            turn["speech_end"] = time.perf_counter()
+                        vs = getattr(resp, "voice_activity_detection_signal", None)
+                        if vs and "EOS" in str(vs.vad_signal_type):
+                            turn["speech_end"] = time.perf_counter()
                         sc = resp.server_content
                         if sc:
                             if sc.model_turn:
                                 for part in sc.model_turn.parts or []:
                                     if part.inline_data and part.inline_data.data:
+                                        if turn["first_audio"] is None:
+                                            turn["first_audio"] = time.perf_counter()
+                                            await report_timing()
                                         await ws.send_bytes(part.inline_data.data)
                             if sc.input_transcription and sc.input_transcription.text:
+                                turn["last_in"] = time.perf_counter()
                                 agent.heard(sc.input_transcription.text)
                                 await send_json({"type": "user_text", "text": sc.input_transcription.text})
                             if sc.output_transcription and sc.output_transcription.text:
                                 await send_json({"type": "agent_text", "text": sc.output_transcription.text})
                             if sc.interrupted:
                                 telemetry.log(sid, "interrupted")
+                                reset_turn()
                                 await send_json({"type": "interrupted"})
                             if sc.turn_complete:
                                 telemetry.log(sid, "turn_complete")
+                                reset_turn()
                                 await send_json({"type": "turn_complete"})
                         if resp.tool_call:
                             responses = []
                             for fc in resp.tool_call.function_calls:
+                                if async_search and fc.name in ASYNC_TOOLS:
+                                    asyncio.create_task(run_async_tool(fc))
+                                    continue
                                 if fc.name == "confirm_action":
                                     await asyncio.sleep(0.4)  # let the operator's "yes" transcription land first
-                                result = await asyncio.to_thread(agent.dispatch, fc.name, fc.args)
-                                ok = result.get("ok") if isinstance(result, dict) else None
-                                telemetry.log(sid, "tool", tool=fc.name, ok=ok, detail=json.dumps(fc.args, ensure_ascii=False))
-                                log.info("[%s] tool %s %s -> %s", sid, fc.name, fc.args, result)
-                                await send_json({"type": "tool", "name": fc.name, "args": fc.args, "result": result})
-                                responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response=result))
-                            await session.send_tool_response(function_responses=responses)
+                                responses.append(await run_tool(fc))
+                            if responses:
+                                await session.send_tool_response(function_responses=responses)
 
             up, down = asyncio.create_task(upstream()), asyncio.create_task(downstream())
             done, pending = await asyncio.wait({up, down}, return_when=asyncio.FIRST_EXCEPTION)

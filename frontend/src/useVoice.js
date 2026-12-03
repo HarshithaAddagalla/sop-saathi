@@ -11,6 +11,7 @@ export function useVoice() {
   const [pending, setPending] = useState(null); // {pending_id, readback}
   const [latencies, setLatencies] = useState([]);
   const [level, setLevel] = useState(0);
+  const [timing, setTiming] = useState(null); // server-side breakdown of the last turn
 
   const r = useRef({ ws: null, micCtx: null, playCtx: null, stream: null, sources: [], playHead: 0,
     lastVoiceAt: 0, waiting: false, replyStarted: false, curUser: null, curAgent: null });
@@ -54,9 +55,9 @@ export function useVoice() {
 
   const onTool = (m) => {
     const res = m.result || {};
-    push({ kind: "tool", name: m.name, args: m.args, result: res, refused: res.ok === false });
+    push({ kind: "tool", name: m.name, args: m.args, result: res, refused: res.ok === false, ms: m.ms });
     if (m.name === "search_knowledge" && res.found) setSources(res.results);
-    if (m.name.startsWith("propose_")) setPending({ pending_id: res.pending_id, readback: res.readback });
+    if (m.name.startsWith("propose_")) setPending(res.pending_id ? { pending_id: res.pending_id, readback: res.readback } : null);
     if ((m.name === "confirm_action" && res.ok) || m.name === "cancel_action") setPending(null);
   };
 
@@ -114,12 +115,16 @@ export function useVoice() {
         return;
       }
       const m = JSON.parse(e.data);
-      if (m.type === "ready") { setStatus("listening"); setLive(true); }
+      if (m.type === "ready") {
+        setStatus("listening"); setLive(true);
+        if (m.speed_settings === false) push({ kind: "note", text: "Speed settings not accepted by Gemini; running in standard mode." });
+      }
       else if (m.type === "user_text") { s.curAgent = null; appendTo("curUser", "user", m.text); }
       else if (m.type === "agent_text") { s.curUser = null; appendTo("curAgent", "agent", m.text); }
       else if (m.type === "interrupted") { stopPlayback(); s.replyStarted = false; push({ kind: "note", text: "Interrupted by operator" }); }
       else if (m.type === "turn_complete") { s.curUser = null; s.curAgent = null; s.replyStarted = false; }
       else if (m.type === "tool") onTool(m);
+      else if (m.type === "timing") setTiming(m);
       else if (m.type === "error") push({ kind: "note", text: "Error: " + m.text, refused: true });
     };
     ws.onerror = () => push({ kind: "note", text: "Could not reach the backend. Is uvicorn running on port 8080?", refused: true });
@@ -140,5 +145,5 @@ export function useVoice() {
 
   useEffect(() => () => stop(), [stop]);
 
-  return { live, status, items, sources, pending, latencies, level, start, stop, sendText };
+  return { live, status, items, sources, pending, latencies, level, timing, start, stop, sendText };
 }

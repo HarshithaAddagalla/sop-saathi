@@ -37,6 +37,14 @@ foreach ($role in @("roles/aiplatform.user", "roles/discoveryengine.viewer", "ro
   Write-Host "  granted $role"
 }
 
+Write-Host "== Let Cloud Build (default compute service account) build from source" -ForegroundColor Cyan
+$num = gcloud projects describe $Project --format="value(projectNumber)"
+$buildSA = "$num-compute@developer.gserviceaccount.com"
+foreach ($role in @("roles/run.builder", "roles/storage.objectViewer")) {
+  gcloud projects add-iam-policy-binding $Project --member="serviceAccount:$buildSA" --role=$role --condition=None | Out-Null
+  Write-Host "  granted $role to $buildSA"
+}
+
 Write-Host "== Secrets from backend/.env (ERPNext keys, desk key)" -ForegroundColor Cyan
 $envFile = Join-Path $PSScriptRoot "..\backend\.env"
 if (Test-Path $envFile) {

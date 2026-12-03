@@ -20,6 +20,9 @@ LIVE_MODEL = env("LIVE_MODEL", "gemini-live-2.5-flash-native-audio")
 VOICE_NAME = env("VOICE_NAME")  # optional, e.g. "Kore"; blank = default voice
 SILENCE_MS = int(env("SILENCE_MS", "400"))       # how long a pause ends the operator's turn (lower = faster, may cut off)
 THINKING_BUDGET = env("THINKING_BUDGET", "")     # "0" turns model thinking off for speed, if the model supports it
+ASYNC_SEARCH = env("ASYNC_SEARCH", "0") == "1"   # model keeps talking while the SOP search runs (non-blocking tool)
+EXPLICIT_VAD = env("EXPLICIT_VAD", "0") == "1"   # ask Gemini for speech-end signals (exact timing), if supported
+SEARCH_MODE = env("SEARCH_MODE", "extractive")   # Vertex AI Search: "extractive" (exact passages) or "snippets" (faster)
 
 # Phase 2: knowledge. "local" = keyword search over backend/sops; "vertex" = Vertex AI Search app
 KNOWLEDGE_BACKEND = env("KNOWLEDGE_BACKEND", "local")

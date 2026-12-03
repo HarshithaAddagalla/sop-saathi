@@ -7,6 +7,7 @@ Both return: {"found": bool, "results": [{"citation": str, "text": str, "link": 
 """
 import logging
 import re
+import time
 
 from app import config
 
@@ -60,10 +61,13 @@ class VertexKnowledge:
     def search(self, query: str, top_k: int = 3) -> dict:
         from google.protobuf.json_format import MessageToDict
         de = self.de
+        t0 = time.perf_counter()
+        extract = None
+        if config.SEARCH_MODE != "snippets":
+            extract = de.SearchRequest.ContentSearchSpec.ExtractiveContentSpec(max_extractive_segment_count=2)
         spec = de.SearchRequest.ContentSearchSpec(
             snippet_spec=de.SearchRequest.ContentSearchSpec.SnippetSpec(return_snippet=True),
-            extractive_content_spec=de.SearchRequest.ContentSearchSpec.ExtractiveContentSpec(
-                max_extractive_segment_count=2),
+            extractive_content_spec=extract,
         )
         req = de.SearchRequest(serving_config=self.serving_config, query=query, page_size=top_k,
                                content_search_spec=spec)
@@ -72,16 +76,43 @@ class VertexKnowledge:
             d = MessageToDict(r.document._pb).get("derivedStructData", {})
             segs = d.get("extractive_segments") or []
             snips = d.get("snippets") or []
-            text = " ".join(s.get("content", "") for s in segs) or " ".join(s.get("snippet", "") for s in snips)
+            raw = "\n".join(s.get("content", "") for s in segs) or " ".join(s.get("snippet", "") for s in snips)
             page = segs[0].get("pageNumber") if segs else None
-            title = d.get("title") or d.get("link", "SOP")
-            results.append({"citation": f"{title}" + (f", page {page}" if page else ""),
-                            "text": re.sub(r"<[^>]+>", "", text)[:1500], "link": d.get("link", "")})
+            link = d.get("link", "")
+            title = d.get("title") or re.sub(r"[_-]+", " ", link.rsplit("/", 1)[-1].rsplit(".", 1)[0]) or "SOP"
+            section = _section_of(raw)
+            citation = title + (f" — section {section}" if section else "") + (f", page {page}" if page else "")
+            results.append({"citation": citation, "text": _clean(raw)[:1500], "link": link})
             if len(results) >= top_k:
                 break
+        ms = round((time.perf_counter() - t0) * 1000)
+        log.info("Vertex AI Search %d ms (%s) for %r", ms, config.SEARCH_MODE, query)
         if not results:
-            return {"found": False, "message": "No matching SOP section found."}
-        return {"found": True, "results": results}
+            return {"found": False, "message": "No matching SOP section found.", "search_ms": ms}
+        return {"found": True, "results": results, "search_ms": ms}
+
+
+_NOISE = re.compile(r"(Saathi Pharma Pvt Ltd[^\n]*|SAMPLE\s*[–-]\s*NOT FOR GMP USE|Page \d+ of \d+|Sample document created[^\n]*)", re.I)
+
+
+def _clean(text: str) -> str:
+    """Tidy layout-parser output for display and for the model: drop page furniture, markdown marks, LaTeX bits."""
+    t = re.sub(r"<[^>]+>", "", text)
+    t = _NOISE.sub("", t)
+    t = t.replace("^{\\circ}", "°").replace("^{\\circ}C", "°C").replace("\\circ", "°")
+    t = re.sub(r"\$+", "", t)
+    t = re.sub(r"(?m)^\s*#+\s*", "", t)
+    t = re.sub(r"\n{2,}", "\n", t)
+    return t.strip()
+
+
+def _section_of(text: str):
+    heads = re.findall(r"(?m)^\s*#{1,4}\s*(\d+(?:\.\d+)?\s+[^\n]{3,80})", text)
+    dotted = [h for h in heads if re.match(r"\d+\.\d+", h)]
+    if dotted or heads:
+        return (dotted or heads)[0].strip()
+    m = re.search(r"\b(\d+\.\d+)\s+([A-Z][^\n]{3,60})", text)
+    return f"{m.group(1)} {m.group(2)}".strip() if m else None
 
 
 def make_knowledge():

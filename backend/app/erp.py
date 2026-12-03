@@ -148,19 +148,34 @@ class ERPNextERP:
         return self._post("Note", {"title": f"Operator tip · {machine}", "content": f"<p>{tip}</p>",
                                    "public": 1})["name"]
 
+    def _items(self):
+        """Stock items, cached for 10 minutes so a stock check needs one ERPNext call, not two."""
+        now = time.time()
+        if not getattr(self, "_item_cache", None) or now - self._item_cache[0] > 600:
+            rows = self._list("Item", ["item_code", "item_name"], filters=[["is_stock_item", "=", 1]],
+                              order_by="modified desc", limit=500)
+            self._item_cache = (now, rows)
+        return self._item_cache[1]
+
     def stock(self, part):
-        items = self._list("Item", ["item_code", "item_name"], order_by="modified desc",
-                           filters=[["item_name", "like", f"%{part}%"]], limit=5)
+        q = (part or "").lower()
+        words = [w for w in re.split(r"\W+", q) if len(w) > 2]
+        items = [it for it in self._items()
+                 if q in it["item_code"].lower() or q in (it["item_name"] or "").lower()]
+        if not items and words:  # "blister heater" -> matches "Blister sealer heater"
+            items = [it for it in self._items()
+                     if all(w in (it["item_name"] or "").lower() or w in it["item_code"].lower() for w in words)]
+        items = items[:5]
         if not items:
-            items = self._list("Item", ["item_code", "item_name"], order_by="modified desc",
-                               filters=[["item_code", "like", f"%{part}%"]], limit=5)
+            return []
+        bins = self._list("Bin", ["item_code", "warehouse", "actual_qty"],
+                          filters=[["item_code", "in", [it["item_code"] for it in items]]], order_by="modified desc", limit=50)
         out = []
         for it in items:
-            bins = self._list("Bin", ["warehouse", "actual_qty"], filters=[["item_code", "=", it["item_code"]]],
-                              order_by="modified desc", limit=10)
+            mine = [b for b in bins if b["item_code"] == it["item_code"]]
             out.append({"part_no": it["item_code"], "name": it["item_name"],
-                        "qty": sum(b["actual_qty"] for b in bins),
-                        "location": ", ".join(f"{b['warehouse']}: {b['actual_qty']:g}" for b in bins) or "no stock"})
+                        "qty": sum(b["actual_qty"] for b in mine),
+                        "location": ", ".join(f"{b['warehouse']}: {b['actual_qty']:g}" for b in mine) or "no stock"})
         return out
 
     def recent(self):
